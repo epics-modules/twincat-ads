@@ -9,7 +9,9 @@ Both connect to the ADS test server in server/ads_test_server.py.
 
 import contextlib
 import ctypes
+import datetime
 import os
+import re
 import socket
 import subprocess
 import sys
@@ -133,6 +135,39 @@ def _same(value, expected):
     return value == expected
 
 
+class _Transcript:
+    """pexpect logfile that writes the IOC console to a file and keeps a copy in memory."""
+
+    def __init__(self, path):
+        self._file = open(path, "a")
+        self._chunks = []
+
+    def write(self, data):
+        self._file.write(data)
+        self._chunks.append(data)
+
+    def flush(self):
+        self._file.flush()
+
+    def text(self) -> str:
+        return "".join(self._chunks)
+
+
+AMS_STATE_CHANGE = re.compile(r'Ams-port, (\d+), state change: "[^"]*" -> "([A-Z_ ]+)"')
+
+# CA monitor output: "<pv> <yyyy-mm-dd> <hh:mm:ss.ffffff> <value>"
+CAMONITOR_LINE = re.compile(r"^(\S+)\s+(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\.\d+)\s+(\S+)")
+
+
+def camonitor_executable() -> Path:
+    """camonitor of the EPICS base the test IOC was built against (see envPaths)."""
+    env_paths = (IOC_BOOT / "envPaths").read_text()
+    base = re.search(r'epicsEnvSet\("EPICS_BASE","([^"]+)"\)', env_paths).group(1)
+    executable = next(Path(base).glob("bin/*/camonitor"), None)
+    if executable is None:
+        raise RuntimeError(f"camonitor not found in {base}/bin")
+    return executable
+
 class Ioc:
     """The test IOC: an iocsh session plus a PVAccess client for its records."""
 
@@ -171,7 +206,8 @@ class Ioc:
             str(executable), [self.script], cwd=IOC_BOOT, env={**os.environ, **self.env},
             encoding="utf-8", codec_errors="replace", timeout=timeout,
         )
-        self.proc.logfile_read = open(LOG_DIR / f"{self.name}.log", "a")
+        self.transcript = _Transcript(LOG_DIR / f"{self.name}.log")
+        self.proc.logfile_read = self.transcript
         self.proc.expect_exact("iocRun: All initialization complete")
         self.startup_log = self.proc.before
         self.proc.expect_exact(self.PROMPT)
@@ -191,6 +227,22 @@ class Ioc:
         self.proc.sendline(command)
         self.proc.expect_exact(self.PROMPT, timeout=timeout)
         return self.proc.before.split("\n", 1)[-1]  # drop the echoed command
+
+    def ams_state(self, ams_port=DEFAULT_PORT):
+        """Last ADS state of ``ams_port`` reported by the driver's cyclicThread, or None."""
+        self.run("")  # pull pending console output into the transcript
+        states = [state for port, state in AMS_STATE_CHANGE.findall(self.transcript.text())
+                  if int(port) == ams_port]
+        return states[-1] if states else None
+
+    def wait_for_ams_state(self, state, ams_port=DEFAULT_PORT, timeout=10):
+        """Wait until the driver itself has seen ``ams_port`` in ``state`` (e.g. "ADSSTATE_RUN").
+
+        Not observable through .AMSPORTSTATE. (see NOTES-code-inconsistencies.md),
+        so this reads the driver's console message instead.
+        """
+        wait_until(lambda: self.ams_state(ams_port) == state, timeout,
+                   f"{self.name} did not report ams-port {ams_port} as {state}")
 
     def pv(self, name) -> str:
         return self.prefix + name
@@ -229,6 +281,34 @@ class Ioc:
             yield updates
         finally:
             sub.close()
+
+    def ca_monitor(self, names, duration):
+        """Collect (arrival time, record timestamp, value) of every CA update of the PVs.
+
+        QSRV (PVA) coalesces updates that follow each other quickly, whatever the
+        pvRequest queueSize; CA delivers every record processing. Use this when
+        each single update matters. The first update per PV is the current value.
+        """
+        updates = {name: [] for name in names}
+        proc = pexpect.spawn(
+            str(camonitor_executable()), [self.pv(name) for name in names],
+            env={**os.environ, "EPICS_CA_AUTO_ADDR_LIST": "NO", "EPICS_CA_ADDR_LIST": "127.0.0.1"},
+            encoding="utf-8", codec_errors="replace",
+        )
+        deadline = time.monotonic() + duration
+        try:
+            while (remaining := deadline - time.monotonic()) > 0:
+                if proc.expect([r"\r\n", pexpect.TIMEOUT, pexpect.EOF], timeout=remaining) != 0:
+                    break
+                arrival = time.time()
+                match = CAMONITOR_LINE.match(proc.before)
+                if match and match.group(1).startswith(self.prefix):
+                    pv, stamp, value = match.groups()
+                    stamp = datetime.datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S.%f").timestamp()
+                    updates[pv[len(self.prefix):]].append((arrival, stamp, float(value)))
+        finally:
+            proc.terminate(force=True)
+        return updates
 
     def close(self):
         self.stop()

@@ -54,3 +54,4 @@ tests/ioc/db/
 tests/ioc/dbd/
 tests/ioc/**/O.*
 tests/ioc/iocBoot/*/envPaths
+NOTES-*.md

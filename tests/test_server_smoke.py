@@ -21,7 +21,10 @@ def test_unknown_symbol_is_rejected(plc):
 
 
 def test_runtimes_on_two_ams_ports(plc):
-    assert plc.read("Main.fPort852", port=852) == 852.0
+    plc.write("Main.fPort852", 852.5, port=852)
+    assert plc.read("Main.fPort852", port=852) == 852.5
+    with pytest.raises(pyads.ADSError):  # each runtime has its own symbols
+        plc.connection(851).read_by_name("Main.fPort852", pyads.PLCTYPE_LREAL)
     assert plc.state(port=851) == pyads.ADSSTATE_RUN
     assert plc.state(port=852) == pyads.ADSSTATE_RUN
 

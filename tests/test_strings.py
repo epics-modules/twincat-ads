@@ -21,14 +21,17 @@ def test_stringout_writes_plc(plc, ioc):
     assert plc.read("Main.sString") == "short"
 
 
+# Over PVA, lsi/lso VAL is a plain 40-char string; VAL$ is the whole buffer as CHAR array
+
+
 def test_lsi_follows_long_plc_string(plc, ioc):
     plc.write("Main.sString", LONG_TEXT)
-    ioc.wait_for("String:GetLong", LONG_TEXT)
+    ioc.wait_for("String:GetLong.VAL$", lambda value: chars(value) == LONG_TEXT)
 
 
 def test_lso_writes_long_string(plc, ioc):
     plc.write("Main.sString", "")
-    ioc.put("String:SetLong", LONG_TEXT)
+    ioc.put("String:SetLong.VAL$", list(LONG_TEXT.encode("latin-1") + b"\0"))
     assert plc.read("Main.sString") == LONG_TEXT
 
 
@@ -46,4 +49,4 @@ def test_char_waveform_writes_plc(plc, ioc):
 @pytest.mark.parametrize("pv", ["String:Get", "String:GetLong"])
 def test_string_records_see_the_same_plc_value(plc, ioc, pv):
     plc.write("Main.sString", "shared")
-    ioc.wait_for(pv, "shared")
+    ioc.wait_for(pv, "shared")  # short enough for the 40-char VAL

@@ -6,12 +6,15 @@ record(ai, "$(P)Port852:Get") {
     field(SCAN, "I/O Intr")
 }
 
-# Main.nCycleCounter changes every ms, so the sample time limits the update rate
+# Main.nCycleCounter changes every ms, so the sample time limits the update rate.
+# Up to T_DLY_MS / TS_MS samples arrive in one burst: the asyn interrupt queue
+# (default 10 entries) must hold them, otherwise devAsynInt32 drops values.
 record(longin, "$(P)CycleCounter:Fast") {
     field(DTYP, "asynInt32")
     field(INP,  "@asyn($(PORT),0,1)TIMEBASE=PLC/T_DLY_MS=500/TS_MS=10/ADSPORT=$(ADSPORT)/Main.nCycleCounter?")
     field(SCAN, "I/O Intr")
     field(TSE,  "-2")
+    info(asyn:FIFO, "100")
 }
 
 record(longin, "$(P)CycleCounter:Slow") {

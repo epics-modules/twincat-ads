@@ -15,14 +15,18 @@ def test_adsport_selects_runtime(plc, ioc):
 
 @pytest.fixture(scope="module")
 def counter_updates(ioc):
-    """Updates of Main.nCycleCounter (changes every ms) with TS_MS=10 and TS_MS=200."""
-    with ioc.monitor("CycleCounter:Fast") as fast, ioc.monitor("CycleCounter:Slow") as slow:
-        time.sleep(3)
-    return {"fast": fast[1:], "slow": slow[1:]}  # the first update is the current value
+    """CA updates of Main.nCycleCounter (changes every ms) with TS_MS=10 and TS_MS=200.
+
+    Each update is (arrival time, PLC timestamp, value). Monitored over CA because
+    QSRV would coalesce the samples of one burst.
+    """
+    updates = ioc.ca_monitor(["CycleCounter:Fast", "CycleCounter:Slow"], duration=3)
+    # the first update is the current value
+    return {"fast": updates["CycleCounter:Fast"][1:], "slow": updates["CycleCounter:Slow"][1:]}
 
 
 def plc_stamps(updates):
-    return [value.timestamp for _, value in updates]
+    return [stamp for _, stamp, _ in updates]
 
 
 def test_sample_time_sets_plc_sampling_period(counter_updates):
@@ -34,8 +38,7 @@ def test_sample_time_sets_plc_sampling_period(counter_updates):
 
 def test_max_delay_buffers_samples(counter_updates):
     """With T_DLY_MS=500 samples arrive up to 500 ms after they were taken, in bursts."""
-    latencies = [arrival - (stamp - PLC_CLOCK_OFFSET) for arrival, stamp in
-                 zip((a for a, _ in counter_updates["fast"]), plc_stamps(counter_updates["fast"]))]
+    latencies = [arrival - (stamp - PLC_CLOCK_OFFSET) for arrival, stamp, _ in counter_updates["fast"]]
     assert 0.3 < max(latencies) < 0.8
     assert len(latencies) / 3 > 50  # several samples per telegram, otherwise this would be ~2/s
 

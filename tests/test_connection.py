@@ -16,24 +16,34 @@ def is_valid(value):
     return value.severity == 0
 
 
-def test_ams_port_state_write_controls_plc(plc, ioc):
-    try:
-        ioc.put("AmsPortState:Set", pyads.ADSSTATE_STOP)
-        assert plc.state() == pyads.ADSSTATE_STOP
-        ioc.wait_for("AmsPortState:Get", pyads.ADSSTATE_STOP)
-    finally:
+@pytest.fixture(autouse=True)
+def plc_running(plc, ioc):
+    """Start and leave every test with the PLC in RUN, as seen by the driver.
+
+    The driver samples the ADS state every 0.5 s and only reacts to transitions it
+    has seen, so a test must not change the state again before the IOC noticed.
+    """
+    ioc.wait_for_ams_state("ADSSTATE_RUN")
+    yield
+    if plc.state() != pyads.ADSSTATE_RUN:
         plc.set_state(pyads.ADSSTATE_RUN)
+    ioc.wait_for_ams_state("ADSSTATE_RUN", timeout=15)
+
+
+def test_ams_port_state_write_controls_plc(plc, ioc):
+    ioc.put("AmsPortState:Set", pyads.ADSSTATE_STOP)
+    assert plc.state() == pyads.ADSSTATE_STOP
+    ioc.wait_for("AmsPortState:Get", pyads.ADSSTATE_STOP)
+    plc.set_state(pyads.ADSSTATE_RUN)
     ioc.wait_for("AmsPortState:Get", pyads.ADSSTATE_RUN)
 
 
 def test_only_run_state_counts_as_connected(plc, ioc):
     plc.write("Main.vLREAL", 1.0)
     ioc.wait_for("vLREAL:Get", 1.0)
-    try:
-        plc.set_state(pyads.ADSSTATE_STOP)
-        ioc.wait_for("vLREAL:Get", is_invalid)
-    finally:
-        plc.set_state(pyads.ADSSTATE_RUN)
+    plc.set_state(pyads.ADSSTATE_STOP)
+    ioc.wait_for("vLREAL:Get", is_invalid)
+    plc.set_state(pyads.ADSSTATE_RUN)
     ioc.wait_for("vLREAL:Get", is_valid, timeout=10)
     plc.write("Main.vLREAL", 2.0)
     ioc.wait_for("vLREAL:Get", 2.0)
