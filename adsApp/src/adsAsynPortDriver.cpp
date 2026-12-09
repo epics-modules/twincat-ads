@@ -578,6 +578,10 @@ void adsAsynPortDriver::cyclicThread() {
 
         if (port->connected && port->refreshNeeded) {
           refreshParamsLock(port->amsPort);
+        } else if (port->connected && !port->bCallbackNotifyValid) {
+          lock();
+          adsAddSymbolsChangedCallback(port);
+          unlock();
         }
         if (port->connectedOld && !port->connected) {
           invalidateParamsLock(port->amsPort);
