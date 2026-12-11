@@ -578,6 +578,10 @@ void adsAsynPortDriver::cyclicThread() {
 
         if (port->connected && port->refreshNeeded) {
           refreshParamsLock(port->amsPort);
+        } else if (port->connected && !port->bCallbackNotifyValid) {
+          lock();
+          adsAddSymbolsChangedCallback(port);
+          unlock();
         }
         if (port->connectedOld && !port->connected) {
           invalidateParamsLock(port->amsPort);
@@ -3544,6 +3548,10 @@ asynStatus adsAsynPortDriver::adsAddSymbolsChangedCallback(amsPortInfo *port) {
   const char *functionName = __FUNCTION__;
   asynPrint(pasynUserSelf, ASYN_TRACE_FLOW, "%s:%s: Ams-port %u.\n", driverName,
             functionName, port->amsPort);
+
+  if (port->bCallbackNotifyValid) {
+    return asynSuccess;
+  }
 
   AmsAddr amsServer;
   amsServer = {remoteNetId_, port->amsPort};
