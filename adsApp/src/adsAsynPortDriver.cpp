@@ -3549,6 +3549,10 @@ asynStatus adsAsynPortDriver::adsAddSymbolsChangedCallback(amsPortInfo *port) {
   asynPrint(pasynUserSelf, ASYN_TRACE_FLOW, "%s:%s: Ams-port %u.\n", driverName,
             functionName, port->amsPort);
 
+  if (port->bCallbackNotifyValid) {
+    return asynSuccess;
+  }
+
   AmsAddr amsServer;
   amsServer = {remoteNetId_, port->amsPort};
 
